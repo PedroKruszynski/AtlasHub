@@ -1,13 +1,22 @@
 package layouts
 
-import "fyne.io/fyne/v2"
+import (
+	"fmt"
+	"math"
+
+	"fyne.io/fyne/v2"
+)
 
 type MarginLayout struct {
-	MarginPercent float32
+	marginPercent float32
 }
 
-func NewMarginLayout(percent float32) *MarginLayout {
-	return &MarginLayout{MarginPercent: percent}
+func NewMarginLayout(percent float32) (*MarginLayout, error) {
+	if math.IsNaN(float64(percent)) || math.IsInf(float64(percent), 0) || percent < 0 || percent >= 0.5 {
+		return nil, fmt.Errorf("margin percent must be finite and in the range [0, 0.5): %v", percent)
+	}
+
+	return &MarginLayout{marginPercent: percent}, nil
 }
 
 func (m *MarginLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
@@ -17,8 +26,8 @@ func (m *MarginLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 
 	obj := objects[0]
 
-	marginX := size.Width * m.MarginPercent
-	marginY := size.Height * m.MarginPercent
+	marginX := size.Width * m.marginPercent
+	marginY := size.Height * m.marginPercent
 
 	newSize := fyne.NewSize(
 		size.Width-(marginX*2),
@@ -36,7 +45,7 @@ func (m *MarginLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 
 	min := objects[0].MinSize()
 	return fyne.NewSize(
-		min.Width/(1-(2*m.MarginPercent)),
-		min.Height/(1-(2*m.MarginPercent)),
+		min.Width/(1-(2*m.marginPercent)),
+		min.Height/(1-(2*m.marginPercent)),
 	)
 }

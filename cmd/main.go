@@ -1,8 +1,8 @@
 package main
 
 import (
-	"atlasHub/internal/screens/layouts"
 	screensaver "atlasHub/internal/screens/screensaver"
+	tasksScreen "atlasHub/internal/screens/tasks"
 	"fmt"
 	"image/color"
 	"time"
@@ -34,7 +34,7 @@ func main() {
 	btnAuthenticator := widget.NewButton("Authenticator", func() {})
 	btnTasks := widget.NewButton("Tasks", func() {})
 	btnVoltar := widget.NewButton("Voltar para Home", nil)
-	bg := canvas.NewRectangle(color.NRGBA{R: 242, G: 242, B: 242, A: 255})
+	bg := canvas.NewRectangle(color.NRGBA{R: 242, G: 242, B: 242, A: 1})
 
 	homeContent := container.New(
 		layout.NewStackLayout(),
@@ -49,72 +49,65 @@ func main() {
 		),
 	)
 
+	newPage := func(title string, content fyne.CanvasObject) fyne.CanvasObject {
+		header := container.NewPadded(container.NewStack(
+			container.NewCenter(widget.NewLabelWithStyle(
+				title,
+				fyne.TextAlignCenter,
+				fyne.TextStyle{Bold: true},
+			)),
+			container.NewBorder(nil, nil, btnVoltar, nil),
+		))
+
+		return container.NewBorder(
+			header,
+			nil,
+			nil,
+			nil,
+			container.NewStack(
+				canvas.NewRectangle(color.NRGBA{R: 242, G: 242, B: 242, A: 1}),
+				content,
+			),
+		)
+	}
+
 	// --------------------------
 	// Tela Authenticator
 	// --------------------------
-	telaAuthenticatorLabel := widget.NewLabelWithStyle(
-		"Authenticator",
-		fyne.TextAlignCenter,
-		fyne.TextStyle{Bold: true},
-	)
-	telaAuthenticatorContent := container.NewVBox(
-		layout.NewSpacer(),
-		telaAuthenticatorLabel,
-		btnVoltar,
-		layout.NewSpacer(),
-	)
+	telaAuthenticatorContent := newPage("Authenticator", container.NewMax())
 
-	// --------------------------
-	// Tela Tasks
-	// --------------------------
-	telaTasksLabel := widget.NewLabelWithStyle(
-		"Tasks",
-		fyne.TextAlignCenter,
-		fyne.TextStyle{Bold: true},
-	)
-	bgBlack := canvas.NewRectangle(color.Black)
+	var resetTimer func()
+	tasksContent, closeTasksPopup, err := tasksScreen.NewScreen(myWindow, func() {
+		if resetTimer != nil {
+			resetTimer()
+		}
+	})
+	if err != nil {
+		fmt.Println("Erro ao carregar tarefas:", err)
+		return
+	}
 
-	card := container.NewStack(
-		canvas.NewRectangle(color.White),
-		container.NewVBox(
-			layout.NewSpacer(),
-			container.NewCenter(
-				telaTasksLabel,
-				btnVoltar,
-			),
-			layout.NewSpacer(),
-		),
-	)
-
-	telaTasksContent := container.New(
-		layouts.NewMarginLayout(0.1),
-		container.NewStack(
-			bgBlack,
-			card,
-		),
-	)
+	telaTasksContent := newPage("Tasks", tasksContent)
 
 	// --------------------------
 	// Tela de Descanso (extraída)
 	// --------------------------
 	var stack *fyne.Container
-	var currentScreen fyne.CanvasObject
-	var resetTimer func()
 
 	descansoContent := screensaver.ScreensaverContainer(func() {
 		if resetTimer != nil {
 			resetTimer()
 		}
 
-		currentScreen = homeContent
 		stack.Objects = []fyne.CanvasObject{homeContent}
 		stack.Refresh()
 	})
 
-	resetTimer = screensaver.StartScreensaverTimer(8*time.Second, func() {
+	resetTimer = screensaver.StartScreensaverTimer(15*time.Second, func() {
 		fmt.Println("TIMEOUT DISPAROU:", time.Now())
 
 		fyne.Do(func() {
+			closeTasksPopup()
 			stack.Objects = []fyne.CanvasObject{descansoContent}
 			stack.Refresh()
 		})
@@ -131,29 +124,18 @@ func main() {
 		telaTasksContent,
 		descansoContent,
 	)
-	currentScreen = homeContent
-	stack.Objects = []fyne.CanvasObject{currentScreen}
+	stack.Objects = []fyne.CanvasObject{homeContent}
 
-	btnAuthenticator.OnTapped = func() {
-		resetTimer()
-		currentScreen = telaAuthenticatorContent
-		stack.Objects = []fyne.CanvasObject{telaAuthenticatorContent}
-		stack.Refresh()
-	}
-
-	btnVoltar.OnTapped = func() {
-		resetTimer()
-		currentScreen = homeContent
-		stack.Objects = []fyne.CanvasObject{homeContent}
-		stack.Refresh()
-	}
-
-	btnTasks.OnTapped = func() {
-		resetTimer()
-		currentScreen = telaTasksContent
-		stack.Objects = []fyne.CanvasObject{telaTasksContent}
-		stack.Refresh()
-	}
+	configureRouteButtons(
+		btnAuthenticator,
+		btnTasks,
+		btnVoltar,
+		stack,
+		homeContent,
+		telaAuthenticatorContent,
+		telaTasksContent,
+		resetTimer,
+	)
 
 	myWindow.SetContent(stack)
 	myWindow.ShowAndRun()
