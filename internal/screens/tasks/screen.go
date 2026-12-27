@@ -103,7 +103,12 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		setAdjustmentEnabled(true)
 		refreshTimer(time.Now())
 	}
-	makeTimeControl := func(unit timeUnit, title string, value *widget.Label) fyne.CanvasObject {
+	makeTimeControl := func(
+		unit timeUnit,
+		title string,
+		value *widget.Label,
+		separator string,
+	) fyne.CanvasObject {
 		increaseButton := widget.NewButtonWithIcon("", theme.MoveUpIcon(), func() {
 			registerInteraction()
 			if timer.running {
@@ -122,10 +127,14 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		})
 		adjustmentButtons = append(adjustmentButtons, increaseButton, decreaseButton)
 
+		valueRow := container.NewStack(
+			container.NewCenter(value),
+			container.NewBorder(nil, nil, nil, widget.NewLabel(separator)),
+		)
 		return container.NewVBox(
 			widget.NewLabelWithStyle(title, fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
 			increaseButton,
-			value,
+			valueRow,
 			decreaseButton,
 		)
 	}
@@ -264,12 +273,11 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		nil,
 		container.NewVScroll(taskButtons),
 	)
-	timeControls := container.NewHBox(
-		makeTimeControl(hoursUnit, "Horas", timeFields[0]),
-		widget.NewLabel(":"),
-		makeTimeControl(minutesUnit, "Minutos", timeFields[1]),
-		widget.NewLabel(":"),
-		makeTimeControl(secondsUnit, "Segundos", timeFields[2]),
+	timeControls := container.NewGridWithColumns(
+		3,
+		makeTimeControl(hoursUnit, "Horas", timeFields[0], ":"),
+		makeTimeControl(minutesUnit, "Minutos", timeFields[1], ":"),
+		makeTimeControl(secondsUnit, "Segundos", timeFields[2], ""),
 	)
 	startButton = widget.NewButton("Iniciar", func() {
 		registerInteraction()
@@ -301,7 +309,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		selectedTaskLabel,
 		timeControls,
 		timerStatus,
-		container.NewHBox(startButton, resetButton),
+		container.NewCenter(container.NewHBox(startButton, resetButton)),
 	)))
 	showTimerPane()
 	split := container.NewHSplit(leftPane, timerPane)
