@@ -1,6 +1,9 @@
 package tasks
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 type timerMode int
 
@@ -85,6 +88,13 @@ func timerModeForDuration(duration time.Duration) timerMode {
 		return countdownMode
 	}
 	return stopwatchMode
+}
+
+func formatAccumulatedTime(totalSeconds int64) string {
+	hours := totalSeconds / 3600
+	minutes := (totalSeconds / 60) % 60
+	seconds := totalSeconds % 60
+	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
 }
 
 func (t *timerState) pause(now time.Time) {

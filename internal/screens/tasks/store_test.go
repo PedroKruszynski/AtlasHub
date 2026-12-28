@@ -19,7 +19,10 @@ func TestLoadTasksMissingFile(t *testing.T) {
 
 func TestSaveAndLoadTasks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "tasks.json")
-	want := []Task{{Name: "Estudar Go"}, {Name: "Revisar projeto"}}
+	want := []Task{
+		{Name: "Estudar Go", TotalSeconds: 36_000},
+		{Name: "Revisar projeto", TotalSeconds: 0},
+	}
 
 	if err := saveTasks(path, want); err != nil {
 		t.Fatalf("saveTasks() error = %v", err)
@@ -91,5 +94,69 @@ func TestRemoveTaskAtInvalidIndex(t *testing.T) {
 		if _, err := removeTaskAt(tasks, index); err == nil {
 			t.Errorf("removeTaskAt(tasks, %d) error = nil, want error", index)
 		}
+	}
+}
+
+func TestAddTaskTime(t *testing.T) {
+	tasks := []Task{{Name: "Estudar Go", TotalSeconds: 30}}
+
+	updated, err := addTaskTime(tasks, "estudar go", 60)
+	if err != nil {
+		t.Fatalf("addTaskTime() error = %v", err)
+	}
+	if got, want := updated[0].TotalSeconds, int64(90); got != want {
+		t.Fatalf("total seconds = %d, want %d", got, want)
+	}
+	if got, want := tasks[0].TotalSeconds, int64(30); got != want {
+		t.Fatalf("addTaskTime() modified input total to %d, want %d", got, want)
+	}
+}
+
+func TestAddTaskTimeSupportsTenThousandHours(t *testing.T) {
+	tasks := []Task{{Name: "Long task"}}
+	const tenThousandHoursSeconds int64 = 10_000 * 60 * 60
+
+	updated, err := addTaskTime(tasks, "Long task", tenThousandHoursSeconds)
+	if err != nil {
+		t.Fatalf("addTaskTime() error = %v", err)
+	}
+	if got, want := updated[0].TotalSeconds, tenThousandHoursSeconds; got != want {
+		t.Fatalf("total seconds = %d, want %d", got, want)
+	}
+}
+
+func TestAddTaskTimeRejectsInvalidValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		tasks  []Task
+		task   string
+		amount int64
+	}{
+		{name: "negative time", tasks: []Task{{Name: "Task"}}, task: "Task", amount: -1},
+		{name: "overflow", tasks: []Task{{Name: "Task", TotalSeconds: int64(^uint64(0) >> 1)}}, task: "Task", amount: 1},
+		{name: "missing task", tasks: []Task{{Name: "Task"}}, task: "Other", amount: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := addTaskTime(tt.tasks, tt.task, tt.amount); err == nil {
+				t.Fatal("addTaskTime() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadTasksWithoutAccumulatedTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.json")
+	if err := os.WriteFile(path, []byte(`[{"name":"Legacy task"}]`), 0o600); err != nil {
+		t.Fatalf("write old task format: %v", err)
+	}
+
+	tasks, err := loadTasks(path)
+	if err != nil {
+		t.Fatalf("loadTasks() error = %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].TotalSeconds != 0 {
+		t.Fatalf("loaded tasks = %#v, want one task with zero total seconds", tasks)
 	}
 }

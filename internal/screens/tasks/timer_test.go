@@ -106,3 +106,23 @@ func TestTimerModeForDuration(t *testing.T) {
 		t.Fatalf("timerModeForDuration(1s) = %v, want countdownMode", got)
 	}
 }
+
+func TestFormatAccumulatedTime(t *testing.T) {
+	tests := []struct {
+		name    string
+		seconds int64
+		want    string
+	}{
+		{name: "zero", seconds: 0, want: "00:00:00"},
+		{name: "over one day", seconds: 25*60*60 + 2*60 + 3, want: "25:02:03"},
+		{name: "ten thousand hours", seconds: 10_000 * 60 * 60, want: "10000:00:00"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatAccumulatedTime(tt.seconds); got != tt.want {
+				t.Fatalf("formatAccumulatedTime(%d) = %q, want %q", tt.seconds, got, tt.want)
+			}
+		})
+	}
+}

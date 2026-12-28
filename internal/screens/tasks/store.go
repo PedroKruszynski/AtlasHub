@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 type Task struct {
-	Name string `json:"name"`
+	Name         string `json:"name"`
+	TotalSeconds int64  `json:"total_seconds"`
 }
 
 func taskExists(tasks []Task, name string) bool {
@@ -32,6 +34,26 @@ func removeTaskAt(tasks []Task, index int) ([]Task, error) {
 	remaining = append(remaining, tasks[:index]...)
 	remaining = append(remaining, tasks[index+1:]...)
 	return remaining, nil
+}
+
+func addTaskTime(tasks []Task, name string, seconds int64) ([]Task, error) {
+	if seconds < 0 {
+		return nil, fmt.Errorf("task time cannot be negative")
+	}
+
+	updated := append([]Task(nil), tasks...)
+	for index := range updated {
+		if !strings.EqualFold(strings.TrimSpace(updated[index].Name), strings.TrimSpace(name)) {
+			continue
+		}
+		if seconds > math.MaxInt64-updated[index].TotalSeconds {
+			return nil, fmt.Errorf("task time exceeds supported range")
+		}
+		updated[index].TotalSeconds += seconds
+		return updated, nil
+	}
+
+	return nil, fmt.Errorf("task %q not found", name)
 }
 
 func loadTasks(path string) ([]Task, error) {

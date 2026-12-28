@@ -44,8 +44,11 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	}
 	selectedTaskLabel := widget.NewLabel("Selecione uma tarefa")
 	selectedTaskLabel.Alignment = fyne.TextAlignCenter
+	totalTimeLabel := widget.NewLabel("Tempo total: 00:00:00")
+	totalTimeLabel.Alignment = fyne.TextAlignCenter
 	timer := timerState{mode: stopwatchMode}
 	configuredDuration := timerDuration{}
+	creditedElapsed := time.Duration(0)
 	timeFields := []*widget.Label{
 		widget.NewLabel("00"),
 		widget.NewLabel("00"),
@@ -59,6 +62,29 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	timerStatus := widget.NewLabel("Parado")
 	var startButton *widget.Button
 	ctx, stopTicker := context.WithCancel(context.Background())
+	var persistElapsed func(time.Time, bool) error
+	var lastCheckpointAttempt time.Time
+
+	updateTotalTime := func(now time.Time) {
+		if selectedTask == "" {
+			totalTimeLabel.SetText("Tempo total: 00:00:00")
+			return
+		}
+
+		for _, task := range taskItems {
+			if !strings.EqualFold(strings.TrimSpace(task.Name), strings.TrimSpace(selectedTask)) {
+				continue
+			}
+
+			totalSeconds := task.TotalSeconds
+			pending := int64((timer.elapsed(now) - creditedElapsed) / time.Second)
+			if pending > 0 && pending <= int64(^uint64(0)>>1)-totalSeconds {
+				totalSeconds += pending
+			}
+			totalTimeLabel.SetText("Tempo total: " + formatAccumulatedTime(totalSeconds))
+			return
+		}
+	}
 
 	formatDuration := func(duration time.Duration) (int, int, int) {
 		totalSeconds := int64(duration / time.Second)
@@ -83,6 +109,16 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		if timer.mode == countdownMode && timer.running && timer.remaining(now) == 0 {
 			timer.pause(now)
 			setAdjustmentEnabled(true)
+			if persistElapsed != nil {
+				if err := persistElapsed(now, true); err != nil {
+					dialog.ShowError(err, window)
+				}
+			}
+		} else if timer.running && persistElapsed != nil && now.Sub(lastCheckpointAttempt) >= time.Minute {
+			lastCheckpointAttempt = now
+			if err := persistElapsed(now, false); err != nil {
+				dialog.ShowError(err, window)
+			}
 		}
 		if timer.mode == countdownMode {
 			updateTimeFields(timer.remaining(now))
@@ -96,12 +132,46 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			timerStatus.SetText("Parado")
 			startButton.SetText("Iniciar")
 		}
+		updateTotalTime(now)
 	}
-	resetTimer := func() {
+	resetTimer := func() error {
+		now := time.Now()
+		if persistElapsed != nil {
+			if err := persistElapsed(now, true); err != nil {
+				return err
+			}
+		}
 		duration := configuredDuration.duration()
 		timer.reset(timerModeForDuration(duration), duration)
+		creditedElapsed = 0
 		setAdjustmentEnabled(true)
-		refreshTimer(time.Now())
+		refreshTimer(now)
+		return nil
+	}
+	persistElapsed = func(now time.Time, force bool) error {
+		if selectedTask == "" {
+			return nil
+		}
+		delta := timer.elapsed(now) - creditedElapsed
+		if delta <= 0 {
+			return nil
+		}
+		seconds := int64(delta / time.Second)
+		if seconds == 0 || (!force && seconds < 60) {
+			return nil
+		}
+
+		updatedTasks, err := addTaskTime(taskItems, selectedTask, seconds)
+		if err != nil {
+			return fmt.Errorf("add time to task: %w", err)
+		}
+		if err := saveTasks(path, updatedTasks); err != nil {
+			return fmt.Errorf("save task time: %w", err)
+		}
+		taskItems = updatedTasks
+		creditedElapsed += time.Duration(seconds) * time.Second
+		updateTotalTime(now)
+		return nil
 	}
 	makeTimeControl := func(
 		unit timeUnit,
@@ -114,16 +184,24 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			if timer.running {
 				return
 			}
+			previous := configuredDuration
 			configuredDuration.adjust(unit, 1)
-			resetTimer()
+			if err := resetTimer(); err != nil {
+				configuredDuration = previous
+				dialog.ShowError(err, window)
+			}
 		})
 		decreaseButton := widget.NewButtonWithIcon("", theme.MoveDownIcon(), func() {
 			registerInteraction()
 			if timer.running {
 				return
 			}
+			previous := configuredDuration
 			configuredDuration.adjust(unit, -1)
-			resetTimer()
+			if err := resetTimer(); err != nil {
+				configuredDuration = previous
+				dialog.ShowError(err, window)
+			}
 		})
 		adjustmentButtons = append(adjustmentButtons, increaseButton, decreaseButton)
 
@@ -163,8 +241,26 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			taskName := task.Name
 			selectButton := widget.NewButton(taskName, func() {
 				registerInteraction()
+				if taskName == selectedTask {
+					return
+				}
+				now := time.Now()
+				wasRunning := timer.running
+				timer.pause(now)
+				if err := persistElapsed(now, true); err != nil {
+					if wasRunning && timer.start(now) {
+						setAdjustmentEnabled(false)
+					}
+					dialog.ShowError(err, window)
+					return
+				}
+				duration := configuredDuration.duration()
+				timer.reset(timerModeForDuration(duration), duration)
+				creditedElapsed = 0
+				setAdjustmentEnabled(true)
 				selectedTask = taskName
 				selectedTaskLabel.SetText(taskName)
+				refreshTimer(now)
 				showTimerPane()
 			})
 			deleteButton := widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
@@ -193,7 +289,10 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 							selectedTask = ""
 							selectedTaskLabel.SetText("Selecione uma tarefa")
 							configuredDuration = timerDuration{}
-							resetTimer()
+							timer.reset(stopwatchMode, 0)
+							creditedElapsed = 0
+							setAdjustmentEnabled(true)
+							refreshTimer(time.Now())
 							showTimerPane()
 						}
 						refreshTasks()
@@ -284,6 +383,9 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		now := time.Now()
 		if timer.running {
 			timer.pause(now)
+			if err := persistElapsed(now, true); err != nil {
+				dialog.ShowError(err, window)
+			}
 			setAdjustmentEnabled(true)
 			refreshTimer(now)
 			return
@@ -294,6 +396,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		if timer.mode != mode || timer.duration != duration ||
 			(mode == countdownMode && timer.elapsed(now) >= duration) {
 			timer.reset(mode, duration)
+			creditedElapsed = 0
 		}
 		if timer.start(now) {
 			setAdjustmentEnabled(false)
@@ -302,11 +405,14 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	})
 	resetButton := widget.NewButton("Reiniciar", func() {
 		registerInteraction()
-		resetTimer()
+		if err := resetTimer(); err != nil {
+			dialog.ShowError(err, window)
+		}
 	})
 	timerPanel = container.NewPadded(container.NewCenter(container.NewVBox(
 		widget.NewLabelWithStyle("Temporizador", fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
 		selectedTaskLabel,
+		totalTimeLabel,
 		timeControls,
 		timerStatus,
 		container.NewCenter(container.NewHBox(startButton, resetButton)),
@@ -316,6 +422,11 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	split.SetOffset(0.35)
 
 	window.SetOnClosed(func() {
+		now := time.Now()
+		timer.pause(now)
+		if err := persistElapsed(now, true); err != nil {
+			fmt.Printf("Erro ao salvar tempo da task: %v\n", err)
+		}
 		stopTicker()
 		createTaskPopup.Hide()
 	})
