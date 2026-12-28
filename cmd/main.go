@@ -2,6 +2,7 @@ package main
 
 import (
 	screensaver "atlasHub/internal/screens/screensaver"
+	settingsScreen "atlasHub/internal/screens/settings"
 	tasksScreen "atlasHub/internal/screens/tasks"
 	"fmt"
 	"image/color"
@@ -26,13 +27,14 @@ func main() {
 	// Tela Home
 	// --------------------------
 	homeLabel := widget.NewLabelWithStyle(
-		"\nAtlasHub Menu",
+		"\n",
 		fyne.TextAlignCenter,
 		fyne.TextStyle{Bold: true},
 	)
 
 	btnAuthenticator := widget.NewButton("Authenticator", func() {})
 	btnTasks := widget.NewButton("Tasks", func() {})
+	btnSettings := widget.NewButton("Configurações", func() {})
 	btnVoltar := widget.NewButton("Voltar para Home", nil)
 	bg := canvas.NewRectangle(color.NRGBA{R: 242, G: 242, B: 242, A: 1})
 
@@ -45,6 +47,7 @@ func main() {
 				layout.NewGridLayout(2),
 				btnAuthenticator,
 				btnTasks,
+				btnSettings,
 			),
 		),
 	)
@@ -89,6 +92,17 @@ func main() {
 
 	telaTasksContent := newPage("Tasks", tasksContent)
 
+	settingsContent, err := settingsScreen.NewScreen(myWindow, func() {
+		if resetTimer != nil {
+			resetTimer()
+		}
+	})
+	if err != nil {
+		fmt.Println("Erro ao carregar configurações:", err)
+		return
+	}
+	telaSettingsContent := newPage("Configurações", settingsContent)
+
 	// --------------------------
 	// Tela de Descanso (extraída)
 	// --------------------------
@@ -122,6 +136,7 @@ func main() {
 		homeContent,
 		telaAuthenticatorContent,
 		telaTasksContent,
+		telaSettingsContent,
 		descansoContent,
 	)
 	stack.Objects = []fyne.CanvasObject{homeContent}
@@ -129,11 +144,13 @@ func main() {
 	configureRouteButtons(
 		btnAuthenticator,
 		btnTasks,
+		btnSettings,
 		btnVoltar,
 		stack,
 		homeContent,
 		telaAuthenticatorContent,
 		telaTasksContent,
+		telaSettingsContent,
 		resetTimer,
 	)
 

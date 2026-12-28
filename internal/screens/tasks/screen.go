@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"atlasHub/internal/screens/settings"
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
@@ -365,8 +366,48 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		registerInteraction()
 		createTaskPopup.Show()
 	})
+	syncButton := widget.NewButtonWithIcon("Sincronizar", theme.ViewRefreshIcon(), nil)
+	syncButton.OnTapped = func() {
+		registerInteraction()
+		config, err := settings.LoadConfig()
+		if err != nil {
+			dialog.ShowError(err, window)
+			return
+		}
+		if config.RepositoryURL == "" {
+			dialog.ShowError(fmt.Errorf("configure a URL do repositório nas configurações"), window)
+			return
+		}
+		if err := persistElapsed(time.Now(), true); err != nil {
+			dialog.ShowError(err, window)
+			return
+		}
+
+		syncButton.Disable()
+		syncButton.SetText("Enviando...")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), taskSyncTimeout)
+			defer cancel()
+			err := pushTasksFile(ctx, path, config.RepositoryURL)
+
+			fyne.Do(func() {
+				syncButton.SetText("Sincronizar")
+				syncButton.Enable()
+				if err != nil {
+					dialog.ShowError(err, window)
+					return
+				}
+				dialog.ShowInformation("Sincronização concluída", "tasks.json enviado ao repositório.", window)
+			})
+		}()
+	}
+	cardContentInset := fyne.CurrentApp().Settings().Theme().Size(theme.SizeNamePadding) * 1.5
+	taskActions := container.New(
+		layout.NewCustomPaddedLayout(cardContentInset, cardContentInset, cardContentInset, cardContentInset),
+		container.NewBorder(nil, nil, nil, syncButton, createTaskButton),
+	)
 	leftPane := container.NewBorder(
-		createTaskButton,
+		taskActions,
 		nil,
 		nil,
 		nil,
