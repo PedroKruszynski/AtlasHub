@@ -80,7 +80,7 @@ func main() {
 	telaAuthenticatorContent := newPage("Authenticator", container.NewMax())
 
 	var resetTimer func()
-	tasksContent, closeTasksPopup, err := tasksScreen.NewScreen(myWindow, func() {
+	tasksContent, closeTasksPopup, isTasksTimerRunning, err := tasksScreen.NewScreen(myWindow, func() {
 		if resetTimer != nil {
 			resetTimer()
 		}
@@ -121,6 +121,10 @@ func main() {
 		fmt.Println("TIMEOUT DISPAROU:", time.Now())
 
 		fyne.Do(func() {
+			if isTasksTimerRunning != nil && isTasksTimerRunning() {
+				resetTimer()
+				return
+			}
 			closeTasksPopup()
 			stack.Objects = []fyne.CanvasObject{descansoContent}
 			stack.Refresh()

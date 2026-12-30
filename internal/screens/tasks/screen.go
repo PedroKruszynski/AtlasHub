@@ -15,15 +15,15 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, func(), error) {
+func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, func(), func() bool, error) {
 	path, err := tasksFilePath()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	taskStore, err := loadTaskStore(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	taskItems := taskStore.Tasks
 	registerInteraction := func() {
@@ -703,5 +703,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		stopTicker()
 		createTaskPopup.Hide()
 	})
-	return split, createTaskPopup.Hide, nil
+	return split, createTaskPopup.Hide, func() bool {
+		return timer.running
+	}, nil
 }
