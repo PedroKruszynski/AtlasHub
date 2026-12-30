@@ -21,10 +21,11 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		return nil, nil, err
 	}
 
-	taskItems, err := loadTasks(path)
+	taskStore, err := loadTaskStore(path)
 	if err != nil {
 		return nil, nil, err
 	}
+	taskItems := taskStore.Tasks
 	registerInteraction := func() {
 		if onInteraction != nil {
 			onInteraction()
@@ -235,6 +236,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	}()
 
 	var refreshTasks func()
+	var openEditTask func(int)
 	refreshTasks = func() {
 		taskButtons.Objects = nil
 		for index, task := range taskItems {
@@ -263,6 +265,10 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 				selectedTaskLabel.SetText(taskName)
 				refreshTimer(now)
 				showTimerPane()
+			})
+			editButton := widget.NewButtonWithIcon("", theme.SettingsIcon(), func() {
+				registerInteraction()
+				openEditTask(taskIndex)
 			})
 			deleteButton := widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
 				registerInteraction()
@@ -305,11 +311,118 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			taskCard := widget.NewCard(
 				"",
 				"",
-				container.NewBorder(nil, nil, nil, deleteButton, selectButton),
+				container.NewBorder(nil, nil, nil, container.NewHBox(editButton, deleteButton), selectButton),
 			)
 			taskButtons.Add(taskCard)
 		}
 		taskButtons.Refresh()
+	}
+	openEditTask = func(index int) {
+		if index < 0 || index >= len(taskItems) {
+			dialog.ShowError(fmt.Errorf("task index %d out of range", index), window)
+			return
+		}
+
+		originalTask := taskItems[index]
+		nameEntry := widget.NewEntry()
+		nameEntry.SetText(originalTask.Name)
+		nameEntry.OnChanged = func(string) {
+			registerInteraction()
+		}
+		tagEntry := widget.NewSelectEntry(taskStore.Attributes.Custom.Tags)
+		tagEntry.SetText(originalTask.Tag)
+		tagEntry.SetPlaceHolder("Selecione ou escreva uma tag")
+		tagEntry.OnChanged = func(string) {
+			registerInteraction()
+		}
+		form := widget.NewForm(
+			&widget.FormItem{
+				Text:   "Nome",
+				Widget: container.NewGridWrap(fyne.NewSize(360, nameEntry.MinSize().Height), nameEntry),
+			},
+			&widget.FormItem{
+				Text:   "Tag",
+				Widget: container.NewGridWrap(fyne.NewSize(360, tagEntry.MinSize().Height), tagEntry),
+			},
+		)
+		form.Orientation = widget.Vertical
+
+		var editPopup *widget.PopUp
+		saveChanges := func() {
+			registerInteraction()
+			name := strings.TrimSpace(nameEntry.Text)
+			if name == "" {
+				dialog.ShowError(fmt.Errorf("o nome da tarefa não pode ficar vazio"), window)
+				return
+			}
+			if taskExistsExcept(taskItems, name, index) {
+				dialog.ShowError(fmt.Errorf("já existe uma tarefa com esse nome"), window)
+				return
+			}
+
+			now := time.Now()
+			wasSelected := selectedTask == originalTask.Name
+			if wasSelected {
+				if err := persistElapsed(now, true); err != nil {
+					dialog.ShowError(err, window)
+					return
+				}
+			}
+
+			updatedStore, err := loadTaskStore(path)
+			if err != nil {
+				dialog.ShowError(err, window)
+				return
+			}
+			if index >= len(updatedStore.Tasks) {
+				dialog.ShowError(fmt.Errorf("task index %d out of range", index), window)
+				return
+			}
+			tag := strings.TrimSpace(tagEntry.Text)
+			updatedStore.Tasks[index].Name = name
+			updatedStore.Tasks[index].Tag = tag
+			updatedStore.Attributes.Custom.Tags = addCustomTag(updatedStore.Attributes.Custom.Tags, tag)
+			if err := saveTaskStore(path, updatedStore); err != nil {
+				dialog.ShowError(err, window)
+				return
+			}
+
+			taskStore = updatedStore
+			taskItems = updatedStore.Tasks
+			if wasSelected {
+				selectedTask = name
+				selectedTaskLabel.SetText(name)
+				refreshTimer(time.Now())
+			}
+			refreshTasks()
+			editPopup.Hide()
+		}
+		cancelChanges := func() {
+			registerInteraction()
+			editPopup.Hide()
+		}
+
+		actionButtons := container.NewHBox(
+			layout.NewSpacer(),
+			widget.NewButtonWithIcon("Cancelar", theme.CancelIcon(), cancelChanges),
+			widget.NewButtonWithIcon("Salvar", theme.ConfirmIcon(), saveChanges),
+		)
+		actionButtonsWithMargin := container.New(
+			layout.NewCustomPaddedLayout(16, 0, 0, 0),
+			actionButtons,
+		)
+		editPopup = widget.NewModalPopUp(
+			container.New(
+				layout.NewCustomPaddedLayout(24, 24, 24, 24),
+				container.NewVBox(
+					widget.NewLabelWithStyle("Editar task", fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
+					form,
+					actionButtonsWithMargin,
+				),
+			),
+			window.Canvas(),
+		)
+		editPopup.Show()
 	}
 
 	nameEntry := widget.NewEntry()
@@ -317,12 +430,25 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 	nameEntry.OnChanged = func(string) {
 		registerInteraction()
 	}
+	tagEntry := widget.NewSelectEntry(taskStore.Attributes.Custom.Tags)
+	tagEntry.SetPlaceHolder("Selecione ou escreva uma tag")
+	tagEntry.OnChanged = func(string) {
+		registerInteraction()
+	}
 
 	var createTaskPopup *widget.PopUp
-	form := widget.NewForm(&widget.FormItem{Text: "Nome", Widget: nameEntry})
-	form.SubmitText = "Criar task"
-	form.CancelText = "Cancelar"
-	form.OnSubmit = func() {
+	form := widget.NewForm(
+		&widget.FormItem{
+			Text:   "Nome",
+			Widget: container.NewGridWrap(fyne.NewSize(360, nameEntry.MinSize().Height), nameEntry),
+		},
+		&widget.FormItem{
+			Text:   "Tag",
+			Widget: container.NewGridWrap(fyne.NewSize(360, tagEntry.MinSize().Height), tagEntry),
+		},
+	)
+	form.Orientation = widget.Vertical
+	createTask := func() {
 		registerInteraction()
 		name := strings.TrimSpace(nameEntry.Text)
 		if name == "" {
@@ -334,27 +460,49 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			return
 		}
 
-		updatedTasks := append(append([]Task(nil), taskItems...), Task{Name: name})
-		if err := saveTasks(path, updatedTasks); err != nil {
+		tag := strings.TrimSpace(tagEntry.Text)
+		updatedTasks := append(append([]Task(nil), taskItems...), Task{Name: name, Tag: tag})
+		updatedStore, err := loadTaskStore(path)
+		if err != nil {
+			dialog.ShowError(err, window)
+			return
+		}
+		updatedStore.Tasks = updatedTasks
+		updatedStore.Attributes.Custom.Tags = addCustomTag(updatedStore.Attributes.Custom.Tags, tag)
+		if err := saveTaskStore(path, updatedStore); err != nil {
 			dialog.ShowError(err, window)
 			return
 		}
 
 		taskItems = updatedTasks
+		taskStore = updatedStore
 		nameEntry.SetText("")
+		tagEntry.SetText("")
+		tagEntry.SetOptions(taskStore.Attributes.Custom.Tags)
 		refreshTasks()
 		createTaskPopup.Hide()
 	}
-	form.OnCancel = func() {
+
+	cancelCreateTask := func() {
 		registerInteraction()
 		createTaskPopup.Hide()
 	}
+	actionButtons := container.NewHBox(
+		layout.NewSpacer(),
+		widget.NewButtonWithIcon("Cancelar", theme.CancelIcon(), cancelCreateTask),
+		widget.NewButtonWithIcon("Criar task", theme.ConfirmIcon(), createTask),
+	)
+	actionButtonsWithMargin := container.New(
+		layout.NewCustomPaddedLayout(16, 0, 0, 0),
+		actionButtons,
+	)
 	createTaskPopup = widget.NewModalPopUp(
 		container.New(
 			layout.NewCustomPaddedLayout(24, 24, 24, 24),
 			container.NewVBox(
 				widget.NewLabelWithStyle("Nova task", fyne.TextAlignCenter, fyne.TextStyle{Bold: true}),
 				form,
+				actionButtonsWithMargin,
 			),
 		),
 		window.Canvas(),
@@ -367,6 +515,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		createTaskPopup.Show()
 	})
 	syncButton := widget.NewButtonWithIcon("Sincronizar", theme.ViewRefreshIcon(), nil)
+	pullButton := widget.NewButtonWithIcon("Baixar", theme.DownloadIcon(), nil)
 	syncButton.OnTapped = func() {
 		registerInteraction()
 		config, err := settings.LoadConfig()
@@ -384,6 +533,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 		}
 
 		syncButton.Disable()
+		pullButton.Disable()
 		syncButton.SetText("Enviando...")
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), taskSyncTimeout)
@@ -393,6 +543,7 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			fyne.Do(func() {
 				syncButton.SetText("Sincronizar")
 				syncButton.Enable()
+				pullButton.Enable()
 				if err != nil {
 					dialog.ShowError(err, window)
 					return
@@ -401,10 +552,91 @@ func NewScreen(window fyne.Window, onInteraction func()) (fyne.CanvasObject, fun
 			})
 		}()
 	}
+	pullButton.OnTapped = func() {
+		registerInteraction()
+		config, err := settings.LoadConfig()
+		if err != nil {
+			dialog.ShowError(err, window)
+			return
+		}
+		if config.RepositoryURL == "" {
+			dialog.ShowError(fmt.Errorf("configure a URL do repositório nas configurações"), window)
+			return
+		}
+
+		now := time.Now()
+		wasRunning := timer.running
+		timer.pause(now)
+		if err := persistElapsed(now, true); err != nil {
+			if wasRunning && timer.start(time.Now()) {
+				setAdjustmentEnabled(false)
+			}
+			refreshTimer(time.Now())
+			dialog.ShowError(err, window)
+			return
+		}
+		setAdjustmentEnabled(true)
+		refreshTimer(now)
+
+		syncButton.Disable()
+		pullButton.Disable()
+		pullButton.SetText("Baixando...")
+		progressPopup := widget.NewModalPopUp(
+			container.NewPadded(widget.NewLabel("Baixando tasks do repositório...")),
+			window.Canvas(),
+		)
+		progressPopup.Show()
+
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), taskSyncTimeout)
+			defer cancel()
+			backupPath, pullErr := pullTasksFile(ctx, path, config.RepositoryURL)
+
+			fyne.Do(func() {
+				progressPopup.Hide()
+				pullButton.SetText("Baixar")
+				pullButton.Enable()
+				syncButton.Enable()
+				if pullErr != nil {
+					if wasRunning && timer.start(time.Now()) {
+						setAdjustmentEnabled(false)
+					}
+					refreshTimer(time.Now())
+					dialog.ShowError(pullErr, window)
+					return
+				}
+
+				updatedStore, err := loadTaskStore(path)
+				if err != nil {
+					dialog.ShowError(err, window)
+					return
+				}
+				taskStore = updatedStore
+				taskItems = updatedStore.Tasks
+				selectedTask = ""
+				selectedTaskLabel.SetText("Selecione uma tarefa")
+				configuredDuration = timerDuration{}
+				timer.reset(stopwatchMode, 0)
+				creditedElapsed = 0
+				setAdjustmentEnabled(true)
+				refreshTimer(time.Now())
+				showTimerPane()
+				refreshTasks()
+
+				message := "tasks.json remoto aplicado."
+				if backupPath != "" {
+					message += "\nBackup local: " + backupPath
+				} else {
+					message += "\nNão havia arquivo local para backup."
+				}
+				dialog.ShowInformation("Pull concluído", message, window)
+			})
+		}()
+	}
 	cardContentInset := fyne.CurrentApp().Settings().Theme().Size(theme.SizeNamePadding) * 1.5
 	taskActions := container.New(
 		layout.NewCustomPaddedLayout(cardContentInset, cardContentInset, cardContentInset, cardContentInset),
-		container.NewBorder(nil, nil, nil, syncButton, createTaskButton),
+		container.NewBorder(nil, nil, nil, container.NewHBox(syncButton, pullButton), createTaskButton),
 	)
 	leftPane := container.NewBorder(
 		taskActions,

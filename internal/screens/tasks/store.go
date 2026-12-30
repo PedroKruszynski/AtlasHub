@@ -13,10 +13,46 @@ import (
 type Task struct {
 	Name         string `json:"name"`
 	TotalSeconds int64  `json:"total_seconds"`
+	Tag          string `json:"tag"`
+}
+
+type TaskStore struct {
+	Attributes TaskStoreAttributes `json:"attributes"`
+	Tasks      []Task              `json:"tasks"`
+}
+
+type TaskStoreAttributes struct {
+	Custom TaskCustomAttributes `json:"custom"`
+}
+
+type TaskCustomAttributes struct {
+	Tags []string `json:"tags"`
+}
+
+func newTaskStore() TaskStore {
+	return TaskStore{
+		Attributes: TaskStoreAttributes{
+			Custom: TaskCustomAttributes{Tags: []string{}},
+		},
+		Tasks: []Task{},
+	}
 }
 
 func taskExists(tasks []Task, name string) bool {
 	for _, task := range tasks {
+		if strings.EqualFold(strings.TrimSpace(task.Name), strings.TrimSpace(name)) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func taskExistsExcept(tasks []Task, name string, excludedIndex int) bool {
+	for index, task := range tasks {
+		if index == excludedIndex {
+			continue
+		}
 		if strings.EqualFold(strings.TrimSpace(task.Name), strings.TrimSpace(name)) {
 			return true
 		}
@@ -57,31 +93,63 @@ func addTaskTime(tasks []Task, name string, seconds int64) ([]Task, error) {
 }
 
 func loadTasks(path string) ([]Task, error) {
+	store, err := loadTaskStore(path)
+	if err != nil {
+		return nil, err
+	}
+	return store.Tasks, nil
+}
+
+func loadTaskStore(path string) (TaskStore, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return []Task{}, nil
+		return newTaskStore(), nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read tasks: %w", err)
+		return TaskStore{}, fmt.Errorf("read tasks: %w", err)
 	}
 
-	var tasks []Task
-	if err := json.Unmarshal(data, &tasks); err != nil {
-		return nil, fmt.Errorf("decode tasks: %w", err)
+	var store TaskStore
+	if err := json.Unmarshal(data, &store); err != nil {
+		return TaskStore{}, fmt.Errorf("decode tasks: %w", err)
 	}
-	if tasks == nil {
-		tasks = []Task{}
+	if store.Attributes.Custom.Tags == nil {
+		store.Attributes.Custom.Tags = []string{}
 	}
+	if store.Tasks == nil {
+		store.Tasks = []Task{}
+	}
+	return store, nil
+}
 
-	return tasks, nil
+func addCustomTag(tags []string, tag string) []string {
+	tag = strings.TrimSpace(tag)
+	updated := append([]string(nil), tags...)
+	if tag == "" {
+		return updated
+	}
+	for _, existing := range updated {
+		if strings.EqualFold(strings.TrimSpace(existing), tag) {
+			return updated
+		}
+	}
+	return append(updated, tag)
 }
 
 func saveTasks(path string, tasks []Task) error {
-	data, err := json.MarshalIndent(tasks, "", "  ")
+	store, err := loadTaskStore(path)
 	if err != nil {
-		return fmt.Errorf("encode tasks: %w", err)
+		return err
 	}
-	data = append(data, '\n')
+	store.Tasks = tasks
+	return saveTaskStore(path, store)
+}
+
+func saveTaskStore(path string, store TaskStore) error {
+	data, err := marshalTaskStore(store)
+	if err != nil {
+		return err
+	}
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -115,6 +183,21 @@ func saveTasks(path string, tasks []Task) error {
 	}
 
 	return nil
+}
+
+func marshalTaskStore(store TaskStore) ([]byte, error) {
+	if store.Attributes.Custom.Tags == nil {
+		store.Attributes.Custom.Tags = []string{}
+	}
+	if store.Tasks == nil {
+		store.Tasks = []Task{}
+	}
+	data, err := json.MarshalIndent(store, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode tasks: %w", err)
+	}
+	data = append(data, '\n')
+	return data, nil
 }
 
 func tasksFilePath() (string, error) {

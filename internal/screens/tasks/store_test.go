@@ -20,7 +20,7 @@ func TestLoadTasksMissingFile(t *testing.T) {
 func TestSaveAndLoadTasks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "tasks.json")
 	want := []Task{
-		{Name: "Estudar Go", TotalSeconds: 36_000},
+		{Name: "Estudar Go", TotalSeconds: 36_000, Tag: "work"},
 		{Name: "Revisar projeto", TotalSeconds: 0},
 	}
 
@@ -34,6 +34,16 @@ func TestSaveAndLoadTasks(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("loadTasks() = %#v, want %#v", got, want)
+	}
+	store, err := loadTaskStore(path)
+	if err != nil {
+		t.Fatalf("loadTaskStore() error = %v", err)
+	}
+	if !reflect.DeepEqual(store.Attributes.Custom.Tags, []string{}) {
+		t.Errorf("custom tags = %#v, want empty array", store.Attributes.Custom.Tags)
+	}
+	if !reflect.DeepEqual(store.Tasks, want) {
+		t.Errorf("stored tasks = %#v, want %#v", store.Tasks, want)
 	}
 }
 
@@ -66,6 +76,29 @@ func TestTaskExists(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := taskExists(tasks, tt.query); got != tt.want {
 				t.Errorf("taskExists(tasks, %q) = %v, want %v", tt.query, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTaskExistsExcept(t *testing.T) {
+	tasks := []Task{{Name: "Estudar Go"}, {Name: "Revisar projeto"}}
+	tests := []struct {
+		name  string
+		query string
+		index int
+		want  bool
+	}{
+		{name: "same task name", query: "Estudar Go", index: 0, want: false},
+		{name: "same task with different case", query: "estudar go", index: 0, want: false},
+		{name: "other task name", query: "Revisar projeto", index: 0, want: true},
+		{name: "new task name", query: "Ler", index: 0, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := taskExistsExcept(tasks, test.query, test.index); got != test.want {
+				t.Errorf("taskExistsExcept(tasks, %q, %d) = %v, want %v", test.query, test.index, got, test.want)
 			}
 		})
 	}
@@ -146,17 +179,77 @@ func TestAddTaskTimeRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestLoadTasksWithoutAccumulatedTime(t *testing.T) {
+func TestLoadTasksWithOptionalFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tasks.json")
-	if err := os.WriteFile(path, []byte(`[{"name":"Legacy task"}]`), 0o600); err != nil {
-		t.Fatalf("write old task format: %v", err)
+	data := `{"attributes":{"custom":{"tags":[]}},"tasks":[{"name":"Task without optional values"}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatalf("write task store: %v", err)
 	}
 
 	tasks, err := loadTasks(path)
 	if err != nil {
 		t.Fatalf("loadTasks() error = %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].TotalSeconds != 0 {
+	if len(tasks) != 1 || tasks[0].TotalSeconds != 0 || tasks[0].Tag != "" {
 		t.Fatalf("loaded tasks = %#v, want one task with zero total seconds", tasks)
+	}
+}
+
+func TestLoadTasksRejectsOldArrayFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.json")
+	if err := os.WriteFile(path, []byte(`[{"name":"Old task"}]`), 0o600); err != nil {
+		t.Fatalf("write old task format: %v", err)
+	}
+
+	if _, err := loadTasks(path); err == nil {
+		t.Fatal("loadTasks() error = nil, want unsupported old format error")
+	}
+}
+
+func TestSaveTasksPreservesCustomTags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.json")
+	store := newTaskStore()
+	store.Attributes.Custom.Tags = []string{"work", "personal"}
+	if err := saveTaskStore(path, store); err != nil {
+		t.Fatalf("save task store with custom tags: %v", err)
+	}
+
+	tasks := []Task{{Name: "New task", Tag: "work"}}
+	if err := saveTasks(path, tasks); err != nil {
+		t.Fatalf("save tasks: %v", err)
+	}
+
+	got, err := loadTaskStore(path)
+	if err != nil {
+		t.Fatalf("load saved store: %v", err)
+	}
+	if !reflect.DeepEqual(got.Attributes.Custom.Tags, []string{"work", "personal"}) {
+		t.Errorf("custom tags after save = %#v, want [work personal]", got.Attributes.Custom.Tags)
+	}
+	if !reflect.DeepEqual(got.Tasks, tasks) {
+		t.Errorf("saved tasks = %#v, want %#v", got.Tasks, tasks)
+	}
+}
+
+func TestAddCustomTag(t *testing.T) {
+	tests := []struct {
+		name string
+		tags []string
+		tag  string
+		want []string
+	}{
+		{name: "adds new tag", tags: []string{"work"}, tag: "personal", want: []string{"work", "personal"}},
+		{name: "ignores duplicate case-insensitively", tags: []string{"Work"}, tag: "work", want: []string{"Work"}},
+		{name: "trims new tag", tags: []string{}, tag: "  personal  ", want: []string{"personal"}},
+		{name: "ignores empty tag", tags: []string{"work"}, tag: "  ", want: []string{"work"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := addCustomTag(test.tags, test.tag)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Errorf("addCustomTag() = %#v, want %#v", got, test.want)
+			}
+		})
 	}
 }
